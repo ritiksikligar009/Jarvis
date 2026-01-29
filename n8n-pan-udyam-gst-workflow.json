@@ -1,0 +1,138 @@
+{
+  "name": "SMS PAN/Udyam/GST Count",
+  "nodes": [
+    {
+      "id": "1",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "id": "2",
+      "name": "Load SMS List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ],
+      "parameters": {
+        "language": "javascript",
+        "code": "const smsList = [\n  {\n    uuid: \"sms-001\",\n    smsText: \"Your GSTIN 27AAEPM1234A1Z5 is now active.\"\n  },\n  {\n    uuid: \"sms-002\",\n    smsText: \"Udyam Registration No. UDYAM-MH-20-1234567 approved.\"\n  },\n  {\n    uuid: \"sms-003\",\n    smsText: \"PAN ABCDE1234F linked to your account.\"\n  },\n  {\n    uuid: \"sms-004\",\n    smsText: \"Hello, this message has no identifiers.\"\n  }\n];\n\nreturn smsList.map((sms, index) => ({\n  json: {\n    uuid: sms.uuid || `sms-${String(index + 1).padStart(3, \"0\")}`,\n    smsText: sms.smsText\n  }\n}));\n"
+      }
+    },
+    {
+      "id": "3",
+      "name": "Valyria Inference",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        700,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://beta-api.nebank.com/banking/valyria/api/v2/inference/output",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParametersUi": {
+          "parameter": [
+            {
+              "name": "x-permisys-auth",
+              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE3Njg5ODU5NzUsImhvc3RzIjpbImFwaS5uZWJhbmsuY29tL2JhbmtpbmcvdmFseXJpYSIsImJldGEtYXBpLm5lYmFuay5jb20vYmFua2luZy92YWx5cmlhIl0sImlhdCI6MTc2ODg5OTU3NSwibWV0aG9kIjoiUE9TVCIsInVyaSI6Ii9hcGkvdjIvaW5mZXJlbmNlL291dHB1dCIsInVzZXJFbWFpbCI6IlUwN01GRlVIMUFSIn0.Y3q0-t9R_YntnzWLKuTVUY1M-H7kNhSHj-1Ag5opz7M"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "jsonParameters": true,
+        "bodyParametersJson": "{\n  \"namespace\": \"qfpl-risk\",\n  \"filterOutputs\": true,\n  \"includeStaging\": true,\n  \"featureVersionValues\": {\n    \"uuid_v1\": \"={{$json.uuid}}\",\n    \"requestedProductType_v1\": \"merchant_lending\",\n    \"baseDate_v1\": \"\",\n    \"smsText_v1\": \"={{$json.smsText}}\"\n  },\n  \"outputFeatures\": [\n    \"adtUdyamAndGST_v1\"\n  ]\n}",
+        "responseFormat": "json"
+      }
+    },
+    {
+      "id": "4",
+      "name": "Extract PAN/Udyam/GST",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        300
+      ],
+      "parameters": {
+        "language": "javascript",
+        "code": "return items.map((item) => {\n  const response = item.json || {};\n  const feature =\n    response?.outputFeatures?.adtUdyamAndGST_v1 ||\n    response?.adtUdyamAndGST_v1 ||\n    response?.output?.adtUdyamAndGST_v1 ||\n    response?.data?.adtUdyamAndGST_v1 ||\n    {};\n\n  const pan = feature?.pan || feature?.PAN || feature?.panNumber || null;\n  const gst = feature?.gst || feature?.GST || feature?.gstNumber || null;\n  const udyam =\n    feature?.udyam || feature?.UDYAM || feature?.udyamNumber || null;\n\n  return {\n    json: {\n      pan,\n      gst,\n      udyam,\n      hasPan: Boolean(pan),\n      hasGst: Boolean(gst),\n      hasUdyam: Boolean(udyam)\n    }\n  };\n});\n"
+      }
+    },
+    {
+      "id": "5",
+      "name": "Aggregate Counts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1180,
+        300
+      ],
+      "parameters": {
+        "language": "javascript",
+        "code": "let panCount = 0;\nlet gstCount = 0;\nlet udyamCount = 0;\nlet anyCount = 0;\n\nfor (const item of items) {\n  const { hasPan, hasGst, hasUdyam } = item.json;\n  if (hasPan) panCount += 1;\n  if (hasGst) gstCount += 1;\n  if (hasUdyam) udyamCount += 1;\n  if (hasPan || hasGst || hasUdyam) anyCount += 1;\n}\n\nreturn [\n  {\n    json: {\n      total: items.length,\n      panCount,\n      gstCount,\n      udyamCount,\n      anyCount\n    }\n  }\n];\n"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Load SMS List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load SMS List": {
+      "main": [
+        [
+          {
+            "node": "Valyria Inference",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valyria Inference": {
+      "main": [
+        [
+          {
+            "node": "Extract PAN/Udyam/GST",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PAN/Udyam/GST": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Counts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "versionId": "00000000-0000-0000-0000-000000000000"
+}
